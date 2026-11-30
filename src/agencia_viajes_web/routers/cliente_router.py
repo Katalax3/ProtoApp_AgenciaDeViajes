@@ -11,7 +11,8 @@ from agencia_viajes_web.repositories.venta_repo import VentaRepo
 from agencia_viajes_web.repositories.viaje_repo import ViajeRepo
 # Se reutilizan los modelos, la conexión y el generador de PDF de la venta de empleado
 from agencia_viajes_web.routers.venta_router import (
-    AsientoOut, PaisOut, PasajeroIn, ViajeVentaOut, _pdf_boletos, db_manager,
+    AsientoOut, CompraIn, CompraOut, OpcionesPagoOut, PaisOut, PasajeroIn, ViajeVentaOut,
+    _pdf_boletos, db_manager, opciones_pago, pdf_reserva, registrar_compra,
 )
 
 rol_cliente = require_role("Cliente")
@@ -101,3 +102,28 @@ def pdf_boletos_en_pantalla(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return _pdf_boletos(base, boletos)
+
+
+@router.get("/venta/api/pago/opciones", response_model=OpcionesPagoOut)
+def listar_opciones_pago(db: Connection = Depends(db_manager.get_db)):
+    return opciones_pago(db)
+
+
+# El cliente siempre compra para sí mismo: su id sale de la sesión
+@router.post("/venta/api/compras", response_model=CompraOut, status_code=201)
+def comprar_boletos(
+    payload: CompraIn,
+    usuario: dict = Depends(rol_cliente),
+    db: Connection = Depends(db_manager.get_db),
+):
+    return registrar_compra(db, payload, usuario["id_usuario"], None)
+
+
+# Solo puede descargar los boletos de sus propias reservas
+@router.get("/venta/api/reservas/{id_reserva}/pdf")
+def descargar_pdf_reserva(
+    id_reserva: int,
+    usuario: dict = Depends(rol_cliente),
+    db: Connection = Depends(db_manager.get_db),
+):
+    return pdf_reserva(db, id_reserva, usuario["id_usuario"])

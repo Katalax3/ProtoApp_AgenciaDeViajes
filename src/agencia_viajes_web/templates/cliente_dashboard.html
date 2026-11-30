@@ -76,7 +76,7 @@
         <main class="main-content">
             <header class="content-header">
                 <h1 id="view-title">Compra de Boletos</h1>
-                <p id="view-subtitle">Elige tu viaje, tus asientos y descarga tus boletos</p>
+                <p id="view-subtitle">Elige tu viaje, tus asientos y paga tus boletos</p>
             </header>
 
             <section id="section-venta" class="dashboard-section">
@@ -85,6 +85,7 @@
                     <span id="venta-fecha-hoy"></span>
                 </div>
 
+                <div id="venta-seleccion">
                 <div class="venta-busqueda">
                     <div class="venta-campo">
                         <label for="venta-origen">Origen</label>
@@ -114,10 +115,14 @@
                 </section>
 
                 <div id="venta-pasajeros" class="venta-pasajeros"></div>
+                </div>
+
+                <!-- Paso de pago: lo pinta pago_boletos.js al dar clic en "Comprar" -->
+                <div id="venta-pago" class="venta-pasajeros" hidden></div>
 
                 <div id="venta-msg" class="venta-msg" role="status"></div>
 
-                <div class="venta-botones">
+                <div id="venta-botones" class="venta-botones">
                     <button id="venta-btn-vender" class="btn-primary" type="button">Comprar</button>
                     <button id="venta-btn-descargar" class="btn-secondary" type="button">Descargar boleto</button>
                     <button id="venta-btn-cancelar" class="btn-secondary" type="button">Cancelar</button>
@@ -126,6 +131,6 @@
         </main>
     </div>
 
-    <script type="module" src="/static/js/cliente_venta_boletos.js?v=20261126"></script>
+    <script type="module" src="/static/js/cliente_venta_boletos.js?v=20261129"></script>
 </body>
 </html>

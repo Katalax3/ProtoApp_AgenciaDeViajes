@@ -75,6 +75,7 @@
                     <span>Le atiende: <strong id="venta-atiende"></strong></span>
                     <span id="venta-fecha-hoy"></span>
                 </div>
+                <div id="venta-seleccion">
                 <div class="venta-busqueda">
                     <div class="venta-campo">
                         <label for="venta-origen">Origen</label>
@@ -111,8 +112,11 @@
                     </div>
                 </div>
                 <div id="venta-pasajeros" class="venta-pasajeros"></div>
+                </div>
+                <!-- Paso de pago: lo pinta pago_boletos.js al dar clic en "Vender" -->
+                <div id="venta-pago" class="venta-pasajeros" hidden></div>
                 <div id="venta-msg" class="venta-msg" role="status"></div>
-                <div class="venta-botones">
+                <div id="venta-botones" class="venta-botones">
                     <button id="venta-btn-vender" class="btn-primary" type="button">Vender</button>
                     <button id="venta-btn-descargar" class="btn-secondary" type="button">Descargar boleto</button>
                     <button id="venta-btn-cancelar" class="btn-secondary" type="button">Cancelar</button>
@@ -171,6 +175,6 @@
     </div>
 
     <script type="module" src="/static/js/empleado_dashboard.js"></script>
-    <script type="module" src="/static/js/venta_boletos.js?v=20261126"></script>
+    <script type="module" src="/static/js/venta_boletos.js?v=20261129"></script>
 </body>
 </html>

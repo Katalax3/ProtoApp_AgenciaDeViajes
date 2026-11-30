@@ -311,3 +311,9 @@ ON UPDATE NO ACTION ON DELETE NO ACTION;
 ALTER TABLE "viaje"
 ADD FOREIGN KEY("id_nombre_viaje") REFERENCES "nombre_viaje"("id_nombre_viaje")
 ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+-- Catálogos fijos que usa el paso de pago
+INSERT INTO "forma_pago" ("nombre") VALUES ('Efectivo'), ('Tarjeta')
+ON CONFLICT ("nombre") DO NOTHING;
+INSERT INTO "estado_pago" ("nombre") VALUES ('Parcial'), ('Liquidado')
+ON CONFLICT ("nombre") DO NOTHING;

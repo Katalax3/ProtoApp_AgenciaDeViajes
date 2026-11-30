@@ -1,13 +1,15 @@
 from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fpdf import FPDF
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from psycopg import Connection
 
 from agencia_viajes_web.core.conexion import Conexion
 from agencia_viajes_web.core.dependencies import require_role
-from agencia_viajes_web.repositories.venta_repo import VentaRepo
+from agencia_viajes_web.repositories.venta_repo import PAGO_INICIAL_MINIMO, PLAZOS, TIPOS_TARJETA, VentaRepo
 
 db_manager = Conexion()
 rol_empleado = require_role("Empleado")
@@ -49,15 +51,6 @@ class AsientoOut(BaseModel):
     ocupado: bool
 
 
-class VentaCreate(BaseModel):
-    id_viaje: int = Field(..., gt=0)
-    id_cliente: int = Field(..., gt=0)
-    id_pais_emision: int = Field(..., gt=0)
-    tipo_documento: str = Field(..., min_length=1, max_length=30)
-    numero_documento: str = Field(..., min_length=1, max_length=18)
-    num_asiento: str = Field(..., min_length=1, max_length=3)
-
-
 class PasajeroIn(BaseModel):
     nombre: str = Field(..., min_length=1, max_length=30)
     paterno: str = Field(..., min_length=1, max_length=30)
@@ -71,9 +64,139 @@ class BoletosPdfIn(BaseModel):
     pasajeros: list[PasajeroIn] = Field(..., min_length=1, max_length=10)
 
 
-class VentaOut(BaseModel):
+# ---------- Paso de pago (lo comparten empleado y cliente) ----------
+class BancoOut(BaseModel):
+    id_banco: int
+    nombre: str
+
+
+class OpcionesPagoOut(BaseModel):
+    bancos: list[BancoOut]
+    formas_pago: list[str]
+    tipos_tarjeta: list[str]
+    plazos: list[int]
+    pago_inicial_minimo: float  # fracción del total, ej. 0.3
+
+
+class PasajeroCompraIn(PasajeroIn):
+    id_pais_emision: int = Field(..., gt=0)
+    tipo_documento: Literal["INE", "Pasaporte", "Licencia"]
+    numero_documento: str = Field(..., min_length=1, max_length=18)
+
+
+class TarjetaIn(BaseModel):
+    titular_nombre: str = Field(..., min_length=1, max_length=30)
+    titular_paterno: str = Field(..., min_length=1, max_length=30)
+    titular_materno: str | None = Field(None, max_length=30)
+    id_banco: int = Field(..., gt=0)
+    num_cuenta: str = Field(..., pattern=r"^\d{10,18}$")
+    tipo_tarjeta: Literal["Crédito", "Débito"]
+    ultimos4: str = Field(..., pattern=r"^\d{4}$")
+
+
+class PagoIn(BaseModel):
+    forma_pago: Literal["Efectivo", "Tarjeta"]
+    tarjeta: TarjetaIn | None = None
+    en_parcialidades: bool = False
+    pago_inicial: Decimal | None = Field(None, gt=0, max_digits=8, decimal_places=2)
+    num_parcialidades: int | None = None
+
+    @model_validator(mode="after")
+    def revisar(self):
+        if self.forma_pago == "Tarjeta" and self.tarjeta is None:
+            raise ValueError("Con tarjeta hay que indicar titular, banco, cuenta y tarjeta.")
+        if self.forma_pago == "Efectivo":
+            self.tarjeta = None
+        if self.en_parcialidades and (self.pago_inicial is None or self.num_parcialidades is None):
+            raise ValueError("Indica el pago inicial y el número de parcialidades.")
+        return self
+
+
+class CompraIn(BaseModel):
+    id_viaje: int = Field(..., gt=0)
+    pasajeros: list[PasajeroCompraIn] = Field(..., min_length=1, max_length=10)
+    pago: PagoIn
+
+
+class VentaIn(CompraIn):
+    id_cliente: int = Field(..., gt=0)
+
+
+class BoletoCompraOut(BaseModel):
     id_boleto: int
     num_boleto: str
+    pasajero: str
+    num_asiento: str
+
+
+class ParcialidadOut(BaseModel):
+    num_parcia: int
+    fecha_vencimiento: date
+    total_parcia: float
+    pagada: bool
+
+
+class CompraOut(BaseModel):
+    id_reserva: int
+    folio: str
+    metodo_pago: str
+    forma_pago: str
+    estado_pago: str
+    total: float
+    pagado: float
+    saldo: float
+    boletos: list[BoletoCompraOut]
+    parcialidades: list[ParcialidadOut]
+
+
+def opciones_pago(db: Connection) -> dict:
+    datos = VentaRepo(db).obtener_opciones_pago()
+    return {
+        **datos,
+        "tipos_tarjeta": list(TIPOS_TARJETA),
+        "plazos": list(PLAZOS),
+        "pago_inicial_minimo": float(PAGO_INICIAL_MINIMO),
+    }
+
+
+def limpiar_pasajeros(pasajeros: list[PasajeroIn]) -> list[dict]:
+    """Quita espacios y valida que cada pasajero traiga nombre y apellido paterno."""
+    limpios = []
+    for i, p in enumerate(pasajeros, start=1):
+        datos = p.model_dump()
+        nombre, paterno = p.nombre.strip(), p.paterno.strip()
+        if not nombre or not paterno:
+            raise HTTPException(status_code=400, detail=f"Escribe el nombre y apellido paterno del pasajero {i}.")
+        datos.update(nombre=nombre, paterno=paterno,
+                     materno=(p.materno or "").strip() or None, num_asiento=p.num_asiento.strip())
+        if "numero_documento" in datos:
+            datos["numero_documento"] = datos["numero_documento"].strip().upper()
+            if not datos["numero_documento"]:
+                raise HTTPException(status_code=400, detail=f"Escribe el número de documento del pasajero {i}.")
+        limpios.append(datos)
+    return limpios
+
+
+def registrar_compra(db: Connection, payload: CompraIn, id_cliente: int, id_agencia: int | None) -> dict:
+    pago = payload.pago.model_dump()
+    if pago["tarjeta"]:
+        t = pago["tarjeta"]
+        t["titular_nombre"], t["titular_paterno"] = t["titular_nombre"].strip(), t["titular_paterno"].strip()
+        t["titular_materno"] = (t["titular_materno"] or "").strip() or None
+        if not t["titular_nombre"] or not t["titular_paterno"]:
+            raise HTTPException(status_code=400, detail="Escribe el nombre y apellido paterno del titular.")
+    try:
+        return VentaRepo(db).registrar_compra(
+            payload.id_viaje, id_cliente, id_agencia, limpiar_pasajeros(payload.pasajeros), pago)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def pdf_reserva(db: Connection, id_reserva: int, id_cliente: int | None = None) -> Response:
+    boletos = VentaRepo(db).obtener_boletos_reserva(id_reserva, id_cliente)
+    if not boletos:
+        raise HTTPException(status_code=404, detail="Reserva no encontrada")
+    return _pdf_boletos(boletos[0], [{"pasajero": b["pasajero"], "num_asiento": b["num_asiento"]} for b in boletos])
 
 
 @router.get("/api/contexto", response_model=ContextoOut)
@@ -110,23 +233,25 @@ def listar_asientos(id_viaje: int, db: Connection = Depends(db_manager.get_db)):
     return VentaRepo(db).obtener_asientos(id_viaje)
 
 
-@router.post("/api/boletos", response_model=VentaOut, status_code=201)
-def vender_boleto(
-    payload: VentaCreate,
+@router.get("/api/pago/opciones", response_model=OpcionesPagoOut)
+def listar_opciones_pago(db: Connection = Depends(db_manager.get_db)):
+    return opciones_pago(db)
+
+
+@router.post("/api/compras", response_model=CompraOut, status_code=201)
+def vender_boletos(
+    payload: VentaIn,
     usuario: dict = Depends(rol_empleado),
     db: Connection = Depends(db_manager.get_db),
 ):
-    repo = VentaRepo(db)
-    try:
-        id_agencia = repo.obtener_agencia_empleado(usuario["nombre"], usuario["paterno"])
-        id_boleto = repo.vender_boleto(payload.model_dump(), id_agencia)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    if not usuario.get("id_agencia"):
+        raise HTTPException(status_code=400, detail="Tu usuario no tiene una agencia asignada.")
+    return registrar_compra(db, payload, payload.id_cliente, usuario["id_agencia"])
 
-    boleto = repo.obtener_boleto(id_boleto)
-    if not boleto:
-        raise HTTPException(status_code=500, detail="La venta se registró pero no se pudo leer el boleto.")
-    return {"id_boleto": id_boleto, "num_boleto": boleto["num_boleto"]}
+
+@router.get("/api/reservas/{id_reserva}/pdf")
+def descargar_pdf_reserva(id_reserva: int, db: Connection = Depends(db_manager.get_db)):
+    return pdf_reserva(db, id_reserva)
 
 
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]

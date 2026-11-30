@@ -11,7 +11,7 @@ class LoginRepo(BaseRepo):
     def validar_credenciales(self, datos: dict[str, Any]):
         try:
             with self.conn.cursor() as cur:
-                query=sql.SQL("SELECT nombre, paterno, tipo_usuario, contrasena FROM {tabla} WHERE correo=%s").format(tabla=sql.Identifier(cast(str, self.tabla)))
+                query=sql.SQL("SELECT id_usuario, id_agencia, nombre, paterno, tipo_usuario, contrasena FROM {tabla} WHERE correo=%s").format(tabla=sql.Identifier(cast(str, self.tabla)))
                 correo = datos.get("correo")
                 cur.execute(query, (correo, ))
                 registro = cur.fetchone()

@@ -82,6 +82,21 @@ select, input[type="text"].search-input { width: 100%; padding: 0.5rem; border-r
 #section-venta .venta-sug li.activo, #section-venta .venta-sug li[data-i]:hover { background: var(--bg-surface-hover); }
 #section-venta .venta-sug li.sin { color: var(--text-secondary); cursor: default; }
 
+/* --- PASO DE PAGO (empleado y cliente) --- */
+#section-venta [hidden] { display: none !important; }
+#section-venta .pago-tarjeta, #section-venta #pago-parcial { margin-top: 1rem; }
+#section-venta .pago-resumen dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.5rem; font-size: 0.9rem; }
+#section-venta .pago-resumen dt { color: var(--text-secondary); }
+#section-venta .pago-resumen dd { margin: 0; color: var(--text-primary); }
+#section-venta .pago-total { font-size: 1.2rem; font-weight: 700; color: var(--accent-hover) !important; }
+#section-venta .pago-tabla { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.9rem; }
+#section-venta .pago-tabla th { text-align: left; color: var(--text-secondary); font-weight: 600; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border-subtle); }
+#section-venta .pago-tabla td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border-subtle); }
+#section-venta .pago-tabla tr:last-child td { border-bottom: none; }
+#section-venta .pago-aviso { color: var(--danger); text-align: center; }
+#section-venta .pago-hoy { margin-top: 1rem; color: var(--text-secondary); }
+#section-venta .pago-hoy strong { color: var(--accent-hover); font-size: 1.1rem; }
+
 @media (max-width: 900px) {
     #section-venta .venta-viaje { grid-template-columns: 1fr 1fr; border-radius: 16px; }
     #section-venta .venta-flecha { display: none; }

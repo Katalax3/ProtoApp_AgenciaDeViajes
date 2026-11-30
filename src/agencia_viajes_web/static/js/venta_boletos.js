@@ -1,3 +1,4 @@
+import { crearPasoPago } from "./pago_boletos.js";
 const BASE = "/empleado/venta/api";
 const MAX_PASAJEROS = 10;
 const nuevoPasajero = () => ({ nombre: "", paterno: "", materno: "", asiento: "", pais: "", tipo: "INE", numDoc: "" });
@@ -16,9 +17,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const viajesDiv = $("venta-viajes");
     const pasajerosDiv = $("venta-pasajeros");
     const msgEl = $("venta-msg");
-    const btnVender = $("venta-btn-vender"); // por ahora solo de adorno (después llevará al pago)
+    const btnVender = $("venta-btn-vender"); // abre el paso de pago
     const btnDescargar = $("venta-btn-descargar");
     const btnCancelar = $("venta-btn-cancelar");
+    const seleccionDiv = $("venta-seleccion");
+    const pagoDiv = $("venta-pago");
+    const botonesDiv = $("venta-botones");
     // Si la plantilla no trae la sección, no hacemos nada
     if (!fechaHoyEl || !btnVender)
         return;
@@ -346,36 +350,102 @@ document.addEventListener("DOMContentLoaded", () => {
     origenSel.addEventListener("change", buscarViajes);
     destinoSel.addEventListener("change", buscarViajes);
     fechaInput.addEventListener("change", buscarViajes);
-    // ---------- Boletos en PDF (una página por pasajero) ----------
-    // El botón "Vender" todavía no hace nada: más adelante llevará a la pestaña de pago.
-    btnDescargar.addEventListener("click", async () => {
+    // ---------- Validación común de "Descargar boleto" y "Vender" ----------
+    // Para vender también se piden los datos del documento de identidad de cada pasajero.
+    const validarSeleccion = (conDocumento) => {
         if (!clienteInput.value.trim())
-            return mensaje("Escribe el nombre del cliente.", "err");
+            return "Escribe el nombre del cliente.";
         if (!clienteId)
-            return mensaje("Elige un cliente de la lista de resultados.", "err");
+            return "Elige un cliente de la lista de resultados.";
         if (!fechaValida())
-            return mensaje("Elige la fecha del viaje.", "err");
+            return "Elige la fecha del viaje.";
         if (!viajeSel)
-            return mensaje("Selecciona un viaje de la lista.", "err");
+            return "Selecciona un viaje de la lista.";
         if (viajeSel.asientos_libres < pasajeros.length)
-            return mensaje("El viaje no tiene asientos suficientes.", "err");
+            return "El viaje no tiene asientos suficientes.";
         for (let i = 0; i < pasajeros.length; i++) {
             const p = pasajeros[i];
             if (!p.nombre.trim())
-                return mensaje(`Escribe el nombre del pasajero ${i + 1}.`, "err");
+                return `Escribe el nombre del pasajero ${i + 1}.`;
             if (!p.paterno.trim())
-                return mensaje(`Escribe el apellido paterno del pasajero ${i + 1}.`, "err");
+                return `Escribe el apellido paterno del pasajero ${i + 1}.`;
             if (!p.asiento)
-                return mensaje(`Selecciona el asiento del pasajero ${i + 1}.`, "err");
+                return `Selecciona el asiento del pasajero ${i + 1}.`;
+            if (conDocumento && !p.pais)
+                return `Selecciona el país del documento del pasajero ${i + 1}.`;
+            if (conDocumento && !p.numDoc.trim())
+                return `Escribe el número de documento del pasajero ${i + 1}.`;
         }
+        return null;
+    };
+    // Se vuelve a consultar por si otro empleado ocupó un asiento mientras tanto
+    const asientosSiguenLibres = async () => {
+        if (!viajeSel)
+            return false;
+        await cargarAsientos(viajeSel.id_viaje);
+        for (let i = 0; i < pasajeros.length; i++) {
+            if (!pasajeros[i].asiento) {
+                mensaje(`El asiento del pasajero ${i + 1} ya fue ocupado. Elige otro.`, "err");
+                return false;
+            }
+        }
+        return true;
+    };
+    // ---------- Vender: pasa al paso de pago ----------
+    const pasoPago = crearPasoPago({
+        base: BASE,
+        contenedor: pagoDiv,
+        ocultar: [seleccionDiv, botonesDiv],
+        mensaje,
+        alTerminar: () => limpiar(),
+    });
+    btnVender.addEventListener("click", async () => {
+        const error = validarSeleccion(true);
+        if (error)
+            return mensaje(error, "err");
+        const v = viajeSel;
+        btnVender.disabled = true;
+        try {
+            if (!(await asientosSiguenLibres()))
+                return;
+            await pasoPago.abrir({
+                id_viaje: v.id_viaje,
+                id_cliente: clienteId,
+                pasajeros: pasajeros.map(p => ({
+                    nombre: p.nombre.trim(),
+                    paterno: p.paterno.trim(),
+                    materno: p.materno.trim() || null,
+                    num_asiento: p.asiento,
+                    id_pais_emision: Number(p.pais),
+                    tipo_documento: p.tipo,
+                    numero_documento: p.numDoc.trim(),
+                })),
+                resumen: {
+                    cliente: clienteInput.value.trim(),
+                    viaje: `${v.nombre} · ${v.transporte}`,
+                    salida: `${diaMes(v.fecha_salida)} ${new Date(v.fecha_salida).getFullYear()}, ${fmtHora(v.fecha_salida)}`,
+                    precio: v.costo,
+                },
+            });
+        }
+        catch (e) {
+            mensaje(e.message, "err");
+        }
+        finally {
+            btnVender.disabled = false;
+        }
+    });
+    // ---------- Boletos en PDF (una página por pasajero, sin registrar la venta) ----------
+    btnDescargar.addEventListener("click", async () => {
+        const error = validarSeleccion(false);
+        if (error)
+            return mensaje(error, "err");
+        if (!viajeSel)
+            return;
         btnDescargar.disabled = true;
         try {
-            // Se vuelve a consultar por si otro empleado ocupó un asiento mientras tanto
-            await cargarAsientos(viajeSel.id_viaje);
-            for (let i = 0; i < pasajeros.length; i++) {
-                if (!pasajeros[i].asiento)
-                    return mensaje(`El asiento del pasajero ${i + 1} ya fue ocupado. Elige otro.`, "err");
-            }
+            if (!(await asientosSiguenLibres()))
+                return;
             const res = await fetch(`${BASE}/boleto-pdf`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -411,7 +481,8 @@ document.addEventListener("DOMContentLoaded", () => {
             btnDescargar.disabled = false;
         }
     });
-    const limpiar = () => {
+    function limpiar() {
+        pasoPago.cerrar();
         clienteInput.value = "";
         clienteId = null;
         cerrarSugerencias();
@@ -422,7 +493,7 @@ document.addEventListener("DOMContentLoaded", () => {
         numPasajerosInput.value = "1";
         renderPasajeros();
         buscarViajes();
-    };
+    }
     btnCancelar.addEventListener("click", limpiar);
     // ---------- Arranque ----------
     const hoy = new Date();
@@ -462,4 +533,3 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 });
-export {};

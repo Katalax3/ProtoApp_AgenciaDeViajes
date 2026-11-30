@@ -26,6 +26,8 @@ def login(request: Request, credenciales: CredencialesCreate, db: Connection = D
         usuario = repo.validar_credenciales(credenciales.model_dump())
 
         request.session["usuario"] = {
+            "id_usuario": usuario["id_usuario"],
+            "id_agencia": usuario["id_agencia"],
             "nombre": usuario["nombre"],
             "paterno": usuario["paterno"],
             "tipo_usuario": usuario["tipo_usuario"],
