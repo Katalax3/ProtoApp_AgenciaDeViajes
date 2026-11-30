@@ -196,7 +196,11 @@ def pdf_reserva(db: Connection, id_reserva: int, id_cliente: int | None = None) 
     boletos = VentaRepo(db).obtener_boletos_reserva(id_reserva, id_cliente)
     if not boletos:
         raise HTTPException(status_code=404, detail="Reserva no encontrada")
-    return _pdf_boletos(boletos[0], [{"pasajero": b["pasajero"], "num_asiento": b["num_asiento"]} for b in boletos])
+    return _pdf_boletos(
+        boletos[0],
+        [{"pasajero": b["pasajero"], "num_asiento": b["num_asiento"]} for b in boletos],
+        VentaRepo(db).obtener_pago_reserva(id_reserva),
+    )
 
 
 @router.get("/api/contexto", response_model=ContextoOut)
@@ -257,17 +261,27 @@ def descargar_pdf_reserva(id_reserva: int, db: Connection = Depends(db_manager.g
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 
 
-def _pdf_boletos(base: dict, boletos: list[dict]) -> Response:
+def _fecha(f) -> str:
+    return f"{f.day:02d}/{MESES[f.month - 1]}/{f.year}"
+
+
+def _dinero(v) -> str:
+    return f"${v:,.2f}"
+
+
+def _pdf_boletos(base: dict, boletos: list[dict], pago: dict | None = None) -> Response:
     """PDF 'Boleto de Autobús', una página por pasajero.
     base trae: cliente, fecha_salida, origen, destino, transporte.
-    Cada boleto trae: pasajero, num_asiento."""
+    Cada boleto trae: pasajero, num_asiento.
+    pago (opcional, de VentaRepo.obtener_pago_reserva) agrega los datos del pago
+    en cada boleto y una última página con el comprobante de pago."""
 
     # Las fuentes base de fpdf2 solo soportan latin-1
     def t(valor) -> str:
         return str(valor).encode("latin-1", "replace").decode("latin-1")
 
     f = base["fecha_salida"]
-    fecha_salida = f"{f.day:02d}/{MESES[f.month - 1]}/{f.year}"
+    fecha_salida = _fecha(f)
     hora_salida = f.strftime("%H:%M")
 
     pdf = FPDF()
@@ -281,6 +295,31 @@ def _pdf_boletos(base: dict, boletos: list[dict]) -> Response:
         pdf.cell(0, 9, t(valor), new_x="LMARGIN", new_y="NEXT")
         if espacio:
             pdf.ln(espacio)
+
+    def seccion(titulo: str):
+        pdf.ln(6)
+        pdf.set_font("Helvetica", style="B", size=14)
+        pdf.cell(0, 9, t(titulo), new_x="LMARGIN", new_y="NEXT")
+        pdf.line(20, pdf.get_y(), 190, pdf.get_y())
+        pdf.ln(3)
+
+    # Textos del pago que se repiten en cada boleto y en el comprobante
+    primer = tarjeta = None
+    forma_texto = metodo_texto = ""
+    if pago:
+        primer = pago["primer_pago"]
+        forma_texto = primer["forma_pago"] if primer else "-"
+        if primer and primer["ultimos4"]:
+            # Nunca se imprime el número completo de cuenta ni de tarjeta
+            tarjeta = {
+                "titular": primer["titular"],
+                "banco": primer["banco"],
+                "cuenta": "**** " + primer["num_cuenta"][-4:],
+                "tarjeta": f"{primer['tipo_tarjeta']} **** {primer['ultimos4']}",
+            }
+            forma_texto = f"Tarjeta de {primer['tipo_tarjeta'].lower()} **** {primer['ultimos4']}"
+        n = len(pago["parcialidades"])
+        metodo_texto = f"En {n} parcialidades (PPD)" if n else "Una sola exhibición (PUE)"
 
     for bol in boletos:
         pdf.add_page()
@@ -300,6 +339,55 @@ def _pdf_boletos(base: dict, boletos: list[dict]) -> Response:
         fila("Destino:", base["destino"], espacio=4)
         fila("Asiento:", bol["num_asiento"])
         fila("Autobús:", base["transporte"])
+
+        if pago:
+            seccion("DATOS DEL PAGO")
+            fila("Folio:", pago["folio"])
+            fila("Forma de pago:", forma_texto)
+            fila("Método de pago:", metodo_texto)
+            fila("Estado:", pago["estado_pago"])
+
+    if pago:
+        # Última página: comprobante con el detalle del pago y el plan de parcialidades
+        pdf.add_page()
+        pdf.set_y(25)
+        pdf.set_font("Helvetica", style="B", size=20)
+        pdf.cell(0, 12, "COMPROBANTE DE PAGO", new_x="LMARGIN", new_y="NEXT")
+        pdf.line(20, pdf.get_y() + 1, 190, pdf.get_y() + 1)
+        pdf.ln(10)
+
+        fila("Folio:", pago["folio"])
+        fila("Cliente:", base["cliente"])
+        fila("Viaje:", f"{base['origen']} - {base['destino']}, {fecha_salida} {hora_salida}")
+        fila("Boletos:", str(len(boletos)), espacio=4)
+        fila("Forma de pago:", forma_texto)
+        if tarjeta:
+            fila("Titular:", tarjeta["titular"])
+            fila("Banco:", tarjeta["banco"])
+            fila("Cuenta:", tarjeta["cuenta"])
+            fila("Tarjeta:", tarjeta["tarjeta"])
+        fila("Método de pago:", metodo_texto, espacio=4)
+        fila("Total:", _dinero(pago["total_factura"]))
+        fila("Pagado:", _dinero(pago["pagado"]))
+        fila("Saldo pendiente:", _dinero(pago["saldo"]))
+        fila("Estado:", pago["estado_pago"])
+        if primer:
+            fila("Fecha de pago:", f"{_fecha(primer['fecha_pago'])} {primer['fecha_pago'].strftime('%H:%M')}")
+
+        if pago["parcialidades"]:
+            seccion("PLAN DE PARCIALIDADES")
+            anchos = (20, 55, 50, 45)
+            pdf.set_font("Helvetica", style="B", size=12)
+            for ancho, titulo in zip(anchos, ("#", "Vence", "Monto", "Estado")):
+                pdf.cell(ancho, 8, t(titulo), border="B")
+            pdf.ln()
+            pdf.set_font("Helvetica", size=12)
+            for p in pago["parcialidades"]:
+                valores = (str(p["num_parcia"]), _fecha(p["fecha_vencimiento"]),
+                           _dinero(p["total_parcia"]), "Pagada" if p["pagada"] else "Pendiente")
+                for ancho, valor in zip(anchos, valores):
+                    pdf.cell(ancho, 7, t(valor))
+                pdf.ln()
 
     nombre = "boleto_de_autobus.pdf" if len(boletos) == 1 else "boletos_de_autobus.pdf"
     return Response(

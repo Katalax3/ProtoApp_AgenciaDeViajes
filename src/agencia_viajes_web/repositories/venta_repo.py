@@ -519,3 +519,56 @@ class VentaRepo(BaseRepo):
             print(f"Error al obtener los boletos de la reserva: {e}")
             self.conn.rollback()
             return []
+
+    def obtener_pago_reserva(self, id_reserva: int) -> dict[str, Any] | None:
+        """Factura, primer pago (con tarjeta si aplica) y parcialidades de una reserva, para el PDF."""
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    SELECT f.id_factura, f.folio, f.metodo_pago, f.total_factura, ep.nombre AS estado_pago
+                    FROM factura f
+                    JOIN reserva r ON r.id_reserva = f.id_reserva
+                    JOIN estado_pago ep ON ep.id_estado_pago = r.id_estado_pago
+                    WHERE f.id_reserva = %s
+                """, (id_reserva,))
+                factura = cur.fetchone()
+                if not factura:
+                    return None
+
+                cur.execute("""
+                    SELECT pa.num_parcia, pa.fecha_vencimiento, pa.total_parcia,
+                           EXISTS (SELECT 1 FROM pago pg WHERE pg.id_parcialidad = pa.id_parcialidad) AS pagada
+                    FROM parcialidad pa
+                    WHERE pa.id_factura = %s
+                    ORDER BY pa.num_parcia
+                """, (factura["id_factura"],))
+                parcialidades = cur.fetchall()
+
+                cur.execute("""
+                    SELECT pg.monto_pago, pg.fecha_pago, fp.nombre AS forma_pago,
+                           ta.tipo_tarjeta, ta.ultimos4, ba.nombre AS banco, cu.num_cuenta,
+                           TRIM(ti.nombre || ' ' || ti.paterno || ' ' || COALESCE(ti.materno, '')) AS titular
+                    FROM pago pg
+                    JOIN forma_pago fp ON fp.id_forma_pago = pg.id_forma_pago
+                    LEFT JOIN tarjeta ta ON ta.id_tarjeta = pg.id_tarjeta
+                    LEFT JOIN cuenta cu ON cu.id_cuenta = ta.id_cuenta
+                    LEFT JOIN titular ti ON ti.id_titular = cu.id_titular
+                    LEFT JOIN banco ba ON ba.id_banco = cu.id_banco
+                    LEFT JOIN parcialidad pa ON pa.id_parcialidad = pg.id_parcialidad
+                    WHERE pg.id_factura = %s OR pa.id_factura = %s
+                    ORDER BY pg.fecha_pago
+                """, (factura["id_factura"], factura["id_factura"]))
+                pagos = cur.fetchall()
+
+                pagado = sum((p["monto_pago"] for p in pagos), Decimal("0"))
+                return {
+                    **factura,
+                    "pagado": pagado,
+                    "saldo": factura["total_factura"] - pagado,
+                    "primer_pago": pagos[0] if pagos else None,
+                    "parcialidades": parcialidades,
+                }
+        except errors.Error as e:
+            print(f"Error al obtener el pago de la reserva: {e}")
+            self.conn.rollback()
+            return None

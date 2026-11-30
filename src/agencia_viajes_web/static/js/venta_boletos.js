@@ -18,7 +18,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const pasajerosDiv = $("venta-pasajeros");
     const msgEl = $("venta-msg");
     const btnVender = $("venta-btn-vender"); // abre el paso de pago
-    const btnDescargar = $("venta-btn-descargar");
     const btnCancelar = $("venta-btn-cancelar");
     const seleccionDiv = $("venta-seleccion");
     const pagoDiv = $("venta-pago");
@@ -350,9 +349,9 @@ document.addEventListener("DOMContentLoaded", () => {
     origenSel.addEventListener("change", buscarViajes);
     destinoSel.addEventListener("change", buscarViajes);
     fechaInput.addEventListener("change", buscarViajes);
-    // ---------- Validación común de "Descargar boleto" y "Vender" ----------
+    // ---------- Validación antes de pasar al pago ----------
     // Para vender también se piden los datos del documento de identidad de cada pasajero.
-    const validarSeleccion = (conDocumento) => {
+    const validarSeleccion = () => {
         if (!clienteInput.value.trim())
             return "Escribe el nombre del cliente.";
         if (!clienteId)
@@ -371,9 +370,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 return `Escribe el apellido paterno del pasajero ${i + 1}.`;
             if (!p.asiento)
                 return `Selecciona el asiento del pasajero ${i + 1}.`;
-            if (conDocumento && !p.pais)
+            if (!p.pais)
                 return `Selecciona el país del documento del pasajero ${i + 1}.`;
-            if (conDocumento && !p.numDoc.trim())
+            if (!p.numDoc.trim())
                 return `Escribe el número de documento del pasajero ${i + 1}.`;
         }
         return null;
@@ -400,7 +399,7 @@ document.addEventListener("DOMContentLoaded", () => {
         alTerminar: () => limpiar(),
     });
     btnVender.addEventListener("click", async () => {
-        const error = validarSeleccion(true);
+        const error = validarSeleccion();
         if (error)
             return mensaje(error, "err");
         const v = viajeSel;
@@ -433,52 +432,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         finally {
             btnVender.disabled = false;
-        }
-    });
-    // ---------- Boletos en PDF (una página por pasajero, sin registrar la venta) ----------
-    btnDescargar.addEventListener("click", async () => {
-        const error = validarSeleccion(false);
-        if (error)
-            return mensaje(error, "err");
-        if (!viajeSel)
-            return;
-        btnDescargar.disabled = true;
-        try {
-            if (!(await asientosSiguenLibres()))
-                return;
-            const res = await fetch(`${BASE}/boleto-pdf`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    id_viaje: viajeSel.id_viaje,
-                    id_cliente: clienteId,
-                    pasajeros: pasajeros.map(p => ({
-                        nombre: p.nombre.trim(),
-                        paterno: p.paterno.trim(),
-                        materno: p.materno.trim() || null,
-                        num_asiento: p.asiento,
-                    })),
-                }),
-            });
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                return mensaje(typeof err.detail === "string" ? err.detail : "No se pudo generar el boleto.", "err");
-            }
-            const url = URL.createObjectURL(await res.blob());
-            const enlace = document.createElement("a");
-            enlace.href = url;
-            enlace.download = pasajeros.length === 1 ? "boleto_de_autobus.pdf" : "boletos_de_autobus.pdf";
-            document.body.appendChild(enlace);
-            enlace.click();
-            enlace.remove();
-            URL.revokeObjectURL(url);
-            mensaje(pasajeros.length === 1 ? "Boleto descargado." : "Boletos descargados.", "ok");
-        }
-        catch (e) {
-            mensaje(e.message || "No se pudo generar el boleto.", "err");
-        }
-        finally {
-            btnDescargar.disabled = false;
         }
     });
     function limpiar() {
